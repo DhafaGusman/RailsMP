@@ -2,30 +2,76 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
+	"sync"
 )
 
-// Fungsi ini akan berjalan terpisah untuk setiap pemain yang terhubung
+// PlayerData adalah struktur JSON yang kita harapkan dari C++
+type PlayerData struct {
+	Jenis    string  `json:"jenis"`
+	Nilai    float64 `json:"nilai"`
+	IDPemain string  `json:"id_pemain"`
+	Pesan    string  `json:"pesan"`
+}
+
+var (
+	// Daftar klien yang sedang aktif
+	clients   = make(map[net.Conn]string)
+	clientsMu sync.Mutex // Pengaman agar tidak tabrakan saat ada yang masuk/keluar barengan
+)
+
+// Fungsi untuk mengirim data ke SEMUA orang, kecuali si pengirim
+func broadcast(sender net.Conn, message []byte) {
+	clientsMu.Lock()
+	defer clientsMu.Unlock()
+
+	for conn := range clients {
+		if conn != sender {
+			conn.Write(message)
+			conn.Write([]byte("\n"))
+		}
+	}
+}
+
 func handleConnection(conn net.Conn) {
-	// Pastikan koneksi ditutup kalau fungsi ini selesai/error
 	defer conn.Close()
 
-	fmt.Printf("✅ Klien terhubung dari: %s\n", conn.RemoteAddr().String())
-	conn.Write([]byte("Selamat datang di Server RailsMP!\n"))
+	// 1. Daftarkan pemain baru ke dalam map
+	playerID := conn.RemoteAddr().String()
+	clientsMu.Lock()
+	clients[conn] = playerID
+	clientsMu.Unlock()
 
-	// Loop untuk terus mendengarkan pesan dari klien ini
+	fmt.Printf("✅ Klien bergabung: %s\n", playerID)
+
+	// 2. Baca pesan yang masuk
 	scanner := bufio.NewScanner(conn)
 	for scanner.Scan() {
 		text := scanner.Text()
-		fmt.Printf("[Pesan dari %s]: %s\n", conn.RemoteAddr().String(), text)
+
+		// 3. Bedah format JSON-nya
+		var data PlayerData
+		err := json.Unmarshal([]byte(text), &data)
+
+		if err != nil {
+			fmt.Println("⚠️ Format bukan JSON yang valid diabaikan:", text)
+			continue
+		}
+
+		fmt.Printf("[Data Masuk] Pemain: %s | Tipe: %s | Nilai: %.2f | Pesan: %s\n", data.IDPemain, data.Jenis, data.Nilai, data.Pesan)
+
+		// 4. Pancarkan JSON mentahnya ke klien lain
+		broadcast(conn, []byte(text))
 	}
 
-	if err := scanner.Err(); err != nil {
-		fmt.Println("Error membaca dari klien:", err)
-	}
-	fmt.Printf("❌ Klien %s terputus.\n", conn.RemoteAddr().String())
+	// 5. Hapus pemain dari daftar saat dia keluar
+	clientsMu.Lock()
+	delete(clients, conn)
+	clientsMu.Unlock()
+	fmt.Printf("❌ Klien %s terputus.\n", playerID)
 }
 
 func main() {
@@ -37,17 +83,13 @@ func main() {
 	}
 	defer listener.Close()
 
-	fmt.Println("🚂 Server RailsMP hidup dan mendengarkan di port", port)
+	fmt.Println("🚂 Server RailsMP mendengarkan di port", port)
 
-	// Looping utama server untuk menerima siapapun yang ngetuk pintu
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			fmt.Println("Error menerima koneksi:", err.Error())
 			continue
 		}
-
-		// Gunakan 'go' (Goroutine) untuk melempar klien ke proses background
 		go handleConnection(conn)
 	}
 }
