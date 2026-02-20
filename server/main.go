@@ -1,27 +1,45 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"os"
 )
 
-func main() {
-	// Tentukan port untuk server
-	port := ":1234"
+// Fungsi ini akan berjalan terpisah untuk setiap pemain yang terhubung
+func handleConnection(conn net.Conn) {
+	// Pastikan koneksi ditutup kalau fungsi ini selesai/error
+	defer conn.Close()
 
-	// Membuka listener di protokol TCP
+	fmt.Printf("✅ Klien terhubung dari: %s\n", conn.RemoteAddr().String())
+	conn.Write([]byte("Selamat datang di Server RailsMP!\n"))
+
+	// Loop untuk terus mendengarkan pesan dari klien ini
+	scanner := bufio.NewScanner(conn)
+	for scanner.Scan() {
+		text := scanner.Text()
+		fmt.Printf("[Pesan dari %s]: %s\n", conn.RemoteAddr().String(), text)
+	}
+
+	if err := scanner.Err(); err != nil {
+		fmt.Println("Error membaca dari klien:", err)
+	}
+	fmt.Printf("❌ Klien %s terputus.\n", conn.RemoteAddr().String())
+}
+
+func main() {
+	port := ":1234"
 	listener, err := net.Listen("tcp", port)
 	if err != nil {
 		fmt.Println("Gagal membuka server:", err.Error())
 		os.Exit(1)
 	}
-	// Menutup listener saat program berhenti
 	defer listener.Close()
 
-	fmt.Println("Server Trainz Multiplayer hidup dan mendengarkan di port", port)
+	fmt.Println("🚂 Server RailsMP hidup dan mendengarkan di port", port)
 
-	// Looping terus-menerus untuk menunggu klien yang datang
+	// Looping utama server untuk menerima siapapun yang ngetuk pintu
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -29,13 +47,7 @@ func main() {
 			continue
 		}
 
-		// Jika ada yang terhubung, cetak pesan ini
-		fmt.Printf("Klien baru terhubung dari alamat: %s\n", conn.RemoteAddr().String())
-
-		// Kirim pesan balasan (handshake) ke klien
-		conn.Write([]byte("Selamat datang di Server Trainz!\n"))
-
-		// Putus koneksi untuk tes awal ini (nanti kita buat agar terus terhubung)
-		conn.Close()
+		// Gunakan 'go' (Goroutine) untuk melempar klien ke proses background
+		go handleConnection(conn)
 	}
 }
